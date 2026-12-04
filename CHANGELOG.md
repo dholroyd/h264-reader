@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-04
+
 ### Added
 
 *   New `BitReader::bits_read()` helper do count how many bits were consumed
