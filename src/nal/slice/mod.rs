@@ -777,6 +777,32 @@ mod test {
     use hex_literal::hex;
 
     #[test]
+    fn bits_read_gives_slice_header_length() {
+        let mut ctx = crate::Context::default();
+        let sps = RefNal::new(
+            &hex!("67 4d 40 0a d9 04 26 c0 44 00 00 03 00 04 00 00 03 00 c8 3c 48 99 20")[..],
+            &[],
+            true,
+        );
+        ctx.put_seq_param_set(SeqParameterSet::from_bits(sps.rbsp_bits()).unwrap());
+        let pps = RefNal::new(&hex!("68 cb c3 cb 20")[..], &[], true);
+        let pps = PicParameterSet::from_bits(&ctx, pps.rbsp_bits()).unwrap();
+        ctx.put_pic_param_set(pps);
+
+        // IDR I-slice: header ends after slice_beta_offset_div2
+        let idr = RefNal::new(&hex!("65 88 84 0a 7f e1 f2 1f 8a 00 07 fc")[..], &[], true);
+        let mut bits = idr.rbsp_bits();
+        SliceHeader::from_bits(&ctx, &mut bits, idr.header().unwrap(), None).unwrap();
+        assert_eq!(bits.bits_read(), 28);
+
+        // P-slice with pred_weight_table
+        let p = RefNal::new(&hex!("41 9a 3b 01 8e 35 2b af f4 6f a2 7a")[..], &[], true);
+        let mut bits = p.rbsp_bits();
+        SliceHeader::from_bits(&ctx, &mut bits, p.header().unwrap(), None).unwrap();
+        assert_eq!(bits.bits_read(), 31);
+    }
+
+    #[test]
     fn invalid_num_ref_idx() {
         // Examples from fuzz testing.
         let mut ctx = crate::Context::default();

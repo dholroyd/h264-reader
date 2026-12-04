@@ -407,12 +407,25 @@ pub trait BitRead {
 /// from a complete NAL representation, including header and emulation prevention three bytes.
 pub struct BitReader<R: std::io::BufRead + Clone> {
     reader: bitstream_io::read::BitReader<R, bitstream_io::BigEndian>,
+    bits_read: u64,
 }
 impl<R: std::io::BufRead + Clone> BitReader<R> {
     pub fn new(inner: R) -> Self {
         Self {
             reader: bitstream_io::read::BitReader::new(inner),
+            bits_read: 0,
         }
+    }
+
+    /// Returns the number of RBSP bits consumed so far by successful reads and skips.
+    ///
+    /// The count is in RBSP bits, so it excludes the NAL header and any
+    /// `emulation_prevention_three_byte`s. For example, after
+    /// [`SliceHeader::from_bits`](crate::nal::slice::SliceHeader::from_bits) returns, it
+    /// gives the length of the slice header. A read that fails leaves the count unchanged,
+    /// although the underlying position may have moved.
+    pub fn bits_read(&self) -> u64 {
+        self.bits_read
     }
 
     /// Borrows the underlying reader if byte-aligned.
@@ -436,6 +449,7 @@ impl<R: std::io::BufRead + Clone> BitRead for BitReader<R> {
             .reader
             .read_unary::<1>()
             .map_err(|e| BitReaderError::ReaderError(name, e))?;
+        self.bits_read += u64::from(count) + 1;
         if count > 31 {
             return Err(BitReaderError::ExpGolombTooLarge(name));
         } else if count > 0 {
@@ -451,18 +465,24 @@ impl<R: std::io::BufRead + Clone> BitRead for BitReader<R> {
     }
 
     fn read_bit(&mut self, name: &'static str) -> Result<bool, BitReaderError> {
-        self.reader
+        let v = self
+            .reader
             .read_bit()
-            .map_err(|e| BitReaderError::ReaderError(name, e))
+            .map_err(|e| BitReaderError::ReaderError(name, e))?;
+        self.bits_read += 1;
+        Ok(v)
     }
 
     fn read<const BITS: u32, I: Integer>(
         &mut self,
         name: &'static str,
     ) -> Result<I, BitReaderError> {
-        self.reader
+        let v = self
+            .reader
             .read::<BITS, I>()
-            .map_err(|e| BitReaderError::ReaderError(name, e))
+            .map_err(|e| BitReaderError::ReaderError(name, e))?;
+        self.bits_read += u64::from(BITS);
+        Ok(v)
     }
 
     fn read_var<I: Integer>(
@@ -470,21 +490,29 @@ impl<R: std::io::BufRead + Clone> BitRead for BitReader<R> {
         bit_count: u32,
         name: &'static str,
     ) -> Result<I, BitReaderError> {
-        self.reader
+        let v = self
+            .reader
             .read_var(bit_count)
-            .map_err(|e| BitReaderError::ReaderError(name, e))
+            .map_err(|e| BitReaderError::ReaderError(name, e))?;
+        self.bits_read += u64::from(bit_count);
+        Ok(v)
     }
 
     fn read_to<V: Primitive>(&mut self, name: &'static str) -> Result<V, BitReaderError> {
-        self.reader
+        let v: V = self
+            .reader
             .read_to()
-            .map_err(|e| BitReaderError::ReaderError(name, e))
+            .map_err(|e| BitReaderError::ReaderError(name, e))?;
+        self.bits_read += 8 * V::buffer().as_ref().len() as u64;
+        Ok(v)
     }
 
     fn skip(&mut self, bit_count: u32, name: &'static str) -> Result<(), BitReaderError> {
         self.reader
             .skip(bit_count)
-            .map_err(|e| BitReaderError::ReaderError(name, e))
+            .map_err(|e| BitReaderError::ReaderError(name, e))?;
+        self.bits_read += u64::from(bit_count);
+        Ok(())
     }
 
     fn byte_aligned(&self) -> bool {
@@ -695,6 +723,30 @@ mod tests {
     use super::*;
     use hex_literal::*;
     use hex_slice::AsHex;
+
+    #[test]
+    fn bits_read_counts_rbsp_bits() {
+        // RBSP bits: ue(4) = 00101, se(-1) = ue(2) = 011, 1, u(7), then u(16) and 3 skipped
+        // bits, across an emulation prevention byte, which isn't counted.
+        let data = hex!("2b 80 00 00 03 01");
+        let mut r = BitReader::new(ByteReader::without_skip(&data[..]));
+        assert_eq!(r.read_ue("a").unwrap(), 4);
+        assert_eq!(r.bits_read(), 5);
+        assert_eq!(r.read_se("b").unwrap(), -1);
+        assert_eq!(r.bits_read(), 8);
+        assert!(r.read_bit("c").unwrap());
+        let _: u8 = r.read::<7, u8>("d").unwrap();
+        assert_eq!(r.bits_read(), 16);
+        let v: u16 = r.read_to("e").unwrap();
+        assert_eq!(v, 0);
+        assert_eq!(r.bits_read(), 32);
+        r.skip(3, "f").unwrap();
+        assert_eq!(r.bits_read(), 35);
+        let _: u8 = r.read_var(5, "g").unwrap();
+        assert_eq!(r.bits_read(), 40);
+        assert!(r.read_bit("h").is_err());
+        assert_eq!(r.bits_read(), 40);
+    }
 
     #[test]
     fn byte_reader() {

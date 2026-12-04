@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+*   New `BitReader::bits_read()` helper do count how many bits were consumed
+
+## 0.9.0 - 2026-09-14
+
 ### Changed
 
 *   BREAKING CHANGE: `sps::ScalingMatrix` and `pps::ScalingMatrix` now store `next_scale` intermediate values (`[u8; S]`)
