@@ -215,7 +215,7 @@ checksum = "795cbfc56d419a7ce47ccbb7504dd9a5b7c484c083c356e797de08bd988d9629"
 
 [[package]]
 name = "h264-reader"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "bitstream-io",
  "criterion",
